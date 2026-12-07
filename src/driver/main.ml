@@ -95,7 +95,13 @@ let () =
     | Ok (ast, rem, errs) -> (Some ast, rem, errs)
     | Error errs -> (None, [], errs)
   in
-  let sema_errs = match ast_opt with Some ast -> Sema.sema ast | None -> [] in
+  let tast_opt, sema_errs =
+    match ast_opt with
+    | Some ast ->
+        let tast, errs = Sema.sema ast in
+        (Some tast, errs)
+    | None -> (None, [])
+  in
   let all_errs = lex_errors @ parse_errs @ sema_errs in
   if !verbose then begin
     print_endline "parsing:";
@@ -127,13 +133,12 @@ let () =
   end;
 
   if !dump_ir <> "" then
-    begin match ast_opt with
-    | Some ast ->
-        let ll_mod = Codegen.codegen_program ast in
+    match tast_opt with
+    | Some tast ->
+        let ll_mod = Codegen.codegen_program tast in
         Llvm.print_module !dump_ir ll_mod;
         if !verbose then begin
           print_endline "llvm ir:";
           print_endline (Llvm.string_of_llmodule ll_mod)
         end
     | None -> failwith "unreachable"
-    end

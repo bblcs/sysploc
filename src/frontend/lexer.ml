@@ -38,7 +38,8 @@ let rec read_num acc lex =
       read_num (Int64.add (Int64.mul acc 10L) num) next_lex
   | _ -> (acc, lex)
 
-let lex_num lex = read_num 0L lex
+let lex_num lex =
+  match peek lex with Some '0' -> (0L, advance lex) | _ -> read_num 0L lex
 
 let is_id_char = function
   | 'a' .. 'z' | 'A' .. 'Z' | '_' | '0' .. '9' -> true
@@ -66,9 +67,46 @@ let lex_sym lex =
     | "continue" -> Token.Cont
     | "true" -> Token.True
     | "false" -> Token.False
+    | "Int8" -> Token.Int8
+    | "Int16" -> Token.Int16
+    | "Int32" -> Token.Int32
+    | "Int64" -> Token.Int64
+    | "Bool" -> Token.Bool
+    | "String" -> Token.String
+    | "Void" -> Token.Void
+    | "cast" -> Token.Cast
     | _ -> Token.Id s
   in
   (tok, new_lex)
+
+let lex_string lex =
+  let buf = Buffer.create 32 in
+  let rec loop cur =
+    match peek cur with
+    | None -> (Token.Err "Unterminated string", cur)
+    | Some '"' -> (Token.Str (Buffer.contents buf), advance cur)
+    | Some '\\' -> (
+        let after_bs = advance cur in
+        match peek after_bs with
+        | Some 'n' ->
+            Buffer.add_char buf '\n';
+            loop (advance after_bs)
+        | Some 't' ->
+            Buffer.add_char buf '\t';
+            loop (advance after_bs)
+        | Some '\\' ->
+            Buffer.add_char buf '\\';
+            loop (advance after_bs)
+        | Some '"' ->
+            Buffer.add_char buf '"';
+            loop (advance after_bs)
+        | None -> (Token.Err "Unterminated string", after_bs)
+        | Some _ -> (Token.Err "Invalid escape sequence", after_bs))
+    | Some c ->
+        Buffer.add_char buf c;
+        loop (advance cur)
+  in
+  loop (advance lex)
 
 let rec skip_line_comment lex =
   match peek lex with
@@ -119,9 +157,13 @@ let rec next lex =
   | Some '|' -> require_next '|' Token.Or '|'
   | Some ',' -> yield Token.Comma ()
   | Some ';' -> yield Token.Semi ()
+  | Some ':' -> yield Token.Colon ()
   | Some '+' -> yield Token.Plus ()
   | Some '-' -> yield Token.Minus ()
   | Some '*' -> yield Token.Mult ()
+  | Some '"' ->
+      let tok, new_lex = lex_string skipped in
+      yield tok ~next_lex:new_lex ()
   | Some '/' -> (
       let post_slash_lex = advance skipped in
       match peek post_slash_lex with

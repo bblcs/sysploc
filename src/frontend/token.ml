@@ -5,6 +5,7 @@ type kind =
   | RBrace
   | Assign
   | Semi
+  | Colon
   | Plus
   | Minus
   | Mult
@@ -31,7 +32,16 @@ type kind =
   | Cont
   | True
   | False
+  | Int8
+  | Int16
+  | Int32
+  | Int64
+  | Bool
+  | String
+  | Void
+  | Cast
   | Num of int64
+  | Str of string
   | Id of string
   | Err of string
   | ErrInvalidChar of char
@@ -44,6 +54,7 @@ let kind_to_json_pair = function
   | RBrace -> ("RBRACE", "}")
   | Assign -> ("ASSIGN", "=")
   | Semi -> ("SEMI", ";")
+  | Colon -> ("COLON", ":")
   | Plus -> ("PLUS", "+")
   | Minus -> ("MINUS", "-")
   | Mult -> ("MULT", "*")
@@ -70,7 +81,16 @@ let kind_to_json_pair = function
   | Cont -> ("CONTINUE", "continue")
   | True -> ("TRUE", "true")
   | False -> ("FALSE", "false")
+  | Int8 -> ("INT8", "Int8")
+  | Int16 -> ("INT16", "Int16")
+  | Int32 -> ("INT32", "Int32")
+  | Int64 -> ("INT64", "Int64")
+  | Bool -> ("BOOL", "Bool")
+  | String -> ("STRING", "String")
+  | Void -> ("VOID", "Void")
+  | Cast -> ("CAST", "cast")
   | Num n -> ("INT", Int64.to_string n)
+  | Str s -> ("STR", s)
   | Id s -> ("IDENT", s)
   | Err err -> ("ERROR", err)
   | ErrInvalidChar c -> ("ERROR", String.make 1 c)
@@ -86,6 +106,7 @@ let show t =
   | RBrace -> "RBrace"
   | Assign -> "Assign"
   | Semi -> "Semi"
+  | Colon -> "Colon"
   | Plus -> "Plus"
   | Minus -> "Minus"
   | Mult -> "Mult"
@@ -112,7 +133,16 @@ let show t =
   | Cont -> "Cont"
   | True -> "True"
   | False -> "False"
+  | Int8 -> "Int8"
+  | Int16 -> "Int16"
+  | Int32 -> "Int32"
+  | Int64 -> "Int64"
+  | Bool -> "Bool"
+  | String -> "String"
+  | Void -> "Void"
+  | Cast -> "Cast"
   | Num n -> Format.sprintf "Num(%Ld)" n
+  | Str s -> Format.sprintf "Str(%S)" s
   | Id s -> Format.sprintf "Id(%s)" s
   | Err err -> Format.sprintf "Err(%s)" err
   | ErrInvalidChar c -> Format.sprintf "ErrInvalidChar(%c)" c

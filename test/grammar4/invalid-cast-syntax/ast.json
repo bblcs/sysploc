@@ -37,7 +37,7 @@
           "line": 2,
           "column": 20,
           "kind": "Cast",
-          "type": "Int64",
+          "type": "Error",
           "elems": [
           {
             "line": 2,
@@ -46,6 +46,19 @@
             "elems": []
           }
           ]
+        }
+        ]
+      },
+      {
+        "line": 3,
+        "column": 5,
+        "kind": "Return",
+        "elems": [
+        {
+          "line": 3,
+          "column": 12,
+          "kind": "Ident",
+          "elems": []
         }
         ]
       }

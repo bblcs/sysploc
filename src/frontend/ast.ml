@@ -1,6 +1,33 @@
 type 'a ast_node = { node : 'a; pos : Loc.pos }
 type ident = string ast_node
-type param = ident
+
+type value_type =
+  | TyInt8
+  | TyInt16
+  | TyInt32
+  | TyInt64
+  | TyBool
+  | TyString
+  | TyError
+
+type return_type = RetVoid | RetValue of value_type
+type type_expr = value_type ast_node
+type ret_type_expr = return_type ast_node
+type param = { name : ident; ty : type_expr }
+
+let string_of_value_type = function
+  | TyInt8 -> "Int8"
+  | TyInt16 -> "Int16"
+  | TyInt32 -> "Int32"
+  | TyInt64 -> "Int64"
+  | TyBool -> "Bool"
+  | TyString -> "String"
+  | TyError -> "Error"
+
+let string_of_return_type = function
+  | RetVoid -> "Void"
+  | RetValue t -> string_of_value_type t
+
 type binop = Add | Sub | Mul | Div | And | Or | Eq | Ne | Lt | Gt | Le | Ge
 
 let string_of_binop = function
@@ -20,11 +47,13 @@ let string_of_binop = function
 type expr_node =
   | IntLit of int64
   | BoolLit of bool
+  | StringLit of string
   | Id of string
   | UnaryMinus of expr
   | UnaryNot of expr
   | BinOp of expr * binop * expr
   | Call of expr * expr list
+  | Cast of type_expr * expr
   | ErrorExpr
 
 and expr = expr_node ast_node
@@ -34,8 +63,8 @@ type decltype = Const | Mut [@@deriving show]
 let string_of_decltype = function Const -> "const" | Mut -> "mut"
 
 type statement_node =
-  | Ret of expr
-  | Decl of ident * expr * decltype
+  | Ret of expr option
+  | Decl of ident * type_expr * expr * decltype
   | Assignment of ident * expr
   | Expr of expr
   | Block of statement list
@@ -48,8 +77,8 @@ type statement_node =
 and statement = statement_node ast_node
 
 type top_decl_node =
-  | ExternDecl of ident * param list
-  | FuncDecl of ident * param list * statement
+  | ExternDecl of ident * param list * ret_type_expr
+  | FuncDecl of ident * param list * ret_type_expr * statement
   | ErrorDecl
 
 and top_decl = top_decl_node ast_node
@@ -65,6 +94,7 @@ let rec str_expr (expr : expr) ident =
   | BoolLit b ->
       let msg = if b then "true" else "false" in
       Format.sprintf "%sBoolLit(%s)\n" space msg
+  | StringLit s -> Format.sprintf "%sStringLit(%S)\n" space s
   | Id s -> Format.sprintf "%sId(%s)\n" space s
   | UnaryMinus e ->
       Format.sprintf "%sUnaryMinus of\n%s" space (str_expr e (ident + 1))
@@ -79,15 +109,21 @@ let rec str_expr (expr : expr) ident =
         String.concat "" (List.map (fun a -> str_expr a (ident + 1)) args)
       in
       Format.sprintf "%sCall of\n%s%s" space (str_expr callee (ident + 1)) args
+  | Cast (ty, e) ->
+      Format.sprintf "%sCast<%s> of\n%s" space
+        (string_of_value_type ty.node)
+        (str_expr e (ident + 1))
   | ErrorExpr -> Format.sprintf "%sErrorExpr\n" space
 
 let rec str_stmt stmt ident =
   let space = repeat "  " ident in
   match stmt.node with
-  | Ret e -> Format.sprintf "%sRet of\n%s" space (str_expr e (ident + 1))
-  | Decl (name, e, typ) ->
-      Format.sprintf "%sDecl %s %s of\n%s" space (string_of_decltype typ)
+  | Ret None -> Format.sprintf "%sRet\n" space
+  | Ret (Some e) -> Format.sprintf "%sRet of\n%s" space (str_expr e (ident + 1))
+  | Decl (name, ty, e, typ) ->
+      Format.sprintf "%sDecl %s %s: %s of\n%s" space (string_of_decltype typ)
         name.node
+        (string_of_value_type ty.node)
         (str_expr e (ident + 1))
   | Assignment (name, e) ->
       Format.sprintf "%sAssignment of %s of\n%s" space name.node
@@ -118,13 +154,21 @@ let rec str_stmt stmt ident =
 let str_top_decl decl ident =
   let space = repeat "  " ident in
   let params_str params =
-    String.concat ", " (List.map (fun (p : param) -> p.node) params)
+    String.concat ", "
+      (List.map
+         (fun (p : param) ->
+           Format.sprintf "%s: %s" p.name.node (string_of_value_type p.ty.node))
+         params)
   in
   match decl.node with
-  | ExternDecl (name, params) ->
-      Format.sprintf "%sExternDecl %s(%s)\n" space name.node (params_str params)
-  | FuncDecl (name, params, body) ->
-      Format.sprintf "%sFuncDecl %s(%s)\n%s" space name.node (params_str params)
+  | ExternDecl (name, params, ret) ->
+      Format.sprintf "%sExternDecl %s(%s): %s\n" space name.node
+        (params_str params)
+        (string_of_return_type ret.node)
+  | FuncDecl (name, params, ret, body) ->
+      Format.sprintf "%sFuncDecl %s(%s): %s\n%s" space name.node
+        (params_str params)
+        (string_of_return_type ret.node)
         (str_stmt body (ident + 1))
   | ErrorDecl -> Format.sprintf "%sErrorDecl\n" space
 
@@ -143,7 +187,10 @@ let json_node pos kind elems extras =
 let ident_to_yojson id =
   json_node id.pos "Ident" [] [ ("value", `String id.node) ]
 
-let param_to_yojson (p : param) = ident_to_yojson p
+let param_to_yojson (p : param) =
+  json_node p.name.pos "Param"
+    [ ident_to_yojson p.name ]
+    [ ("type", `String (string_of_value_type p.ty.node)) ]
 
 let rec expr_to_yojson expr =
   match expr.node with
@@ -151,6 +198,8 @@ let rec expr_to_yojson expr =
       json_node expr.pos "IntLiteral" []
         [ ("value", `Intlit (Int64.to_string n)) ]
   | BoolLit b -> json_node expr.pos "BoolLiteral" [] [ ("value", `Bool b) ]
+  | StringLit s ->
+      json_node expr.pos "StringLiteral" [] [ ("value", `String s) ]
   | Id s -> json_node expr.pos "Ident" [] [ ("value", `String s) ]
   | UnaryMinus e ->
       json_node expr.pos "Unary" [ expr_to_yojson e ] [ ("value", `String "-") ]
@@ -164,16 +213,23 @@ let rec expr_to_yojson expr =
       json_node expr.pos "Call"
         (expr_to_yojson callee :: List.map expr_to_yojson args)
         []
+  | Cast (ty, e) ->
+      json_node expr.pos "Cast"
+        [ expr_to_yojson e ]
+        [ ("type", `String (string_of_value_type ty.node)) ]
   | ErrorExpr -> json_node expr.pos "Error" [] []
 
 let rec stmt_to_yojson stmt =
   match stmt.node with
-  | Ret e -> json_node stmt.pos "Return" [ expr_to_yojson e ] []
-  | Decl (id, e, dt) ->
+  | Ret None -> json_node stmt.pos "Return" [] []
+  | Ret (Some e) -> json_node stmt.pos "Return" [ expr_to_yojson e ] []
+  | Decl (id, ty, e, dt) ->
       let mut = match dt with Mut -> "var" | Const -> "val" in
       json_node stmt.pos "Declare"
         [ ident_to_yojson id; expr_to_yojson e ]
-        [ ("mut", `String mut) ]
+        [
+          ("mut", `String mut); ("type", `String (string_of_value_type ty.node));
+        ]
   | Assignment (id, e) ->
       json_node stmt.pos "Assign" [ ident_to_yojson id; expr_to_yojson e ] []
   | Expr e -> expr_to_yojson e
@@ -194,15 +250,15 @@ let rec stmt_to_yojson stmt =
 
 let top_decl_to_yojson decl =
   match decl.node with
-  | ExternDecl (name, params) ->
+  | ExternDecl (name, params, ret) ->
       json_node decl.pos "ExternDecl"
         (ident_to_yojson name :: List.map param_to_yojson params)
-        []
-  | FuncDecl (name, params, body) ->
+        [ ("returnType", `String (string_of_return_type ret.node)) ]
+  | FuncDecl (name, params, ret, body) ->
       json_node decl.pos "FuncDecl"
         ((ident_to_yojson name :: List.map param_to_yojson params)
         @ [ stmt_to_yojson body ])
-        []
+        [ ("returnType", `String (string_of_return_type ret.node)) ]
   | ErrorDecl -> json_node decl.pos "Error" [] []
 
 let program_to_yojson prog =
