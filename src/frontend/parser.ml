@@ -135,12 +135,8 @@ let recover (Parser pf) syncs sentinel_gen =
 
 let err_expr pos = Ast.{ node = Ast.ErrorExpr; pos }
 let err_stmt pos = Ast.{ node = Ast.ErrorStmt; pos }
-
-let opval p op =
-  let* f = op in
-  let+ y = p in
-  (f, y)
-
+let err_type pos = Ast.{ node = Ast.TyError; pos }
+let err_ret_type pos = Ast.{ node = Ast.RetValue Ast.TyError; pos }
 let bracket ope p clo = tok ope *> p <* tok clo
 
 let parens p =
@@ -171,10 +167,31 @@ let parse_name =
 let parse_num =
   parse_valued (function Token.Num n -> Some n | _ -> None) "Expected Num"
 
+let parse_str =
+  parse_valued (function Token.Str s -> Some s | _ -> None) "Expected String"
+
 let parse_bool =
   parse_valued
     (function Token.True -> Some true | Token.False -> Some false | _ -> None)
     "Expected Bool"
+
+let parse_value_type =
+  parse_valued
+    (function
+      | Token.Int8 -> Some Ast.TyInt8
+      | Token.Int16 -> Some Ast.TyInt16
+      | Token.Int32 -> Some Ast.TyInt32
+      | Token.Int64 -> Some Ast.TyInt64
+      | Token.Bool -> Some Ast.TyBool
+      | Token.String -> Some Ast.TyString
+      | _ -> None)
+    "Expected type"
+
+let parse_return_type =
+  tok Token.Void *> result Ast.RetVoid
+  <|> (let+ t = parse_value_type in
+       Ast.RetValue t)
+  <?> "return type"
 
 let parse_id =
   let+ name = parse_name in
@@ -183,6 +200,10 @@ let parse_id =
 let parse_intlit =
   let+ num = parse_num in
   Ast.IntLit num
+
+let parse_strlit =
+  let+ s = parse_str in
+  Ast.StringLit s
 
 let parse_boollit =
   let+ bool = parse_bool in
@@ -203,11 +224,34 @@ let parse_eq = binop Token.Eq Ast.Eq <|> binop Token.Ne Ast.Ne
 let parse_and = binop Token.And Ast.And
 let parse_or = binop Token.Or Ast.Or
 
-let rec parse_prim =
+let rec parse_cast =
   Parser
     (fun inp ->
       unwrap
-        (with_pos (parse_intlit <|> parse_id <|> parse_boollit)
+        (let* _ = tok Token.Cast in
+         let rest =
+           let* _ = tok Token.Lt in
+           let* ty =
+             recover
+               (with_pos parse_value_type)
+               [ Token.Gt; Token.LParen; Token.Semi; Token.EOF ]
+               err_type
+           in
+           let* _ = tok Token.Gt in
+           let+ expr = parens parse_expr in
+           Ast.Cast (ty, expr)
+         in
+         recover rest [ Token.Semi; Token.RBrace; Token.EOF ] (fun pos ->
+             Ast.Cast (err_type pos, err_expr pos)))
+        inp)
+
+and parse_prim =
+  Parser
+    (fun inp ->
+      unwrap
+        (with_pos
+           (parse_intlit <|> parse_strlit <|> parse_id <|> parse_boollit
+          <|> parse_cast)
         <|> parens parse_expr)
         inp)
 
@@ -298,15 +342,23 @@ let parse_decltype =
 let parse_decl_stmt =
   let* decltype = parse_decltype in
   let* name = with_pos parse_name in
+  let* ty =
+    recover
+      (tok Token.Colon *> with_pos parse_value_type)
+      [ Token.Assign; Token.Semi; Token.EOF ]
+      err_type
+  in
   let* expr =
     recover (tok Token.Assign *> parse_expr) [ Token.Semi; Token.EOF ] err_expr
   in
   let+ _ = tok Token.Semi in
-  Ast.Decl (name, expr, decltype)
+  Ast.Decl (name, ty, expr, decltype)
 
 let parse_ret_stmt =
-  let+ expr = tok Token.Ret *> parse_expr <* tok Token.Semi in
-  Ast.Ret expr
+  let* _ = tok Token.Ret in
+  tok Token.Semi *> result (Ast.Ret None)
+  <|> let+ expr = parse_expr <* tok Token.Semi in
+      Ast.Ret (Some expr)
 
 let parse_break_stmt =
   let+ _ = tok Token.Break <* tok Token.Semi in
@@ -383,10 +435,18 @@ and parse_stmt =
           in
           loop inp)
 
+let parse_typed_param =
+  let* name = with_pos parse_name in
+  let+ ty =
+    recover
+      (tok Token.Colon *> with_pos parse_value_type)
+      [ Token.Comma; Token.RParen; Token.LBrace; Token.Semi; Token.EOF ]
+      err_type
+  in
+  Ast.{ name; ty }
+
 let parse_param_list =
-  bracket Token.LParen
-    (sep_by (with_pos parse_name) (tok Token.Comma))
-    Token.RParen
+  bracket Token.LParen (sep_by parse_typed_param (tok Token.Comma)) Token.RParen
 
 let parse_extern_decl =
   with_pos
@@ -394,16 +454,27 @@ let parse_extern_decl =
      let* _ = tok Token.Def in
      let* name = with_pos parse_name in
      let* params = parse_param_list in
+     let* ret_ty =
+       recover
+         (tok Token.Colon *> with_pos parse_return_type)
+         [ Token.Semi; Token.EOF ] err_ret_type
+     in
      let+ _ = tok Token.Semi in
-     Ast.ExternDecl (name, params))
+     Ast.ExternDecl (name, params, ret_ty))
 
 let parse_func_decl =
   with_pos
     (let* _ = tok Token.Def in
      let* name = with_pos parse_name in
      let* params = parse_param_list in
+     let* ret_ty =
+       recover
+         (tok Token.Colon *> with_pos parse_return_type)
+         [ Token.LBrace; Token.EOF ]
+         err_ret_type
+     in
      let+ body = with_pos parse_block in
-     Ast.FuncDecl (name, params, body))
+     Ast.FuncDecl (name, params, ret_ty, body))
 
 let parse_top_decl =
   let rule =
